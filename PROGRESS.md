@@ -210,3 +210,27 @@ Next: Phase 05, ambient and refinement.
 - Blockers: none.
 
 Next: Phase 06, release qualification.
+
+## Phase 06 — release qualification — 2026-12-02
+
+- Branch `feature/phase-06-release`. Independent-QA sweep with clean
+  rebuilds (host-san and host-rel deleted and reconfigured; sim rebuilt
+  from scratch).
+- Results: engine+RLE suites 2/2 ctest PASS in Debug+ASan/UBSan and
+  Release (10,145 + 90 checks, 0 failures); benchmark re-run; sim
+  self-test PASS (14 checkpoints); 10 fresh entry/exit cycles clean;
+  screenshot dimensions verified; upstream PicoOS host regression
+  re-run: 1,689 checks, 0 failures.
+- Artifacts in dist/: TesseraGrid-0.1.0-rc1.mapp (8,784 B,
+  sha256 4b893d9b…d69d30), three clearly named baseline firmware UF2s
+  (environment record, reproducible, git-ignored), SHA256SUMS,
+  RELEASE_NOTES.md, INSTALL.md (install + recovery).
+- docs/TESSERAGRID_PICO_QUALIFICATION.md: full 24-item
+  PASS/FAIL/NOT TESTED/NOT APPLICABLE matrix with evidence tiers
+  (host/sim/compile/hw), defect-class investigation (reboots, splash,
+  stack, heap, display, SD, input, shell restore, architecture),
+  licensing/attribution review, HBSS tier-2 notes.
+- Verdict: release candidate ready for maintainer review. Every
+  physical-hardware item is NOT TESTED — no flashing, publication or
+  release without explicit maintainer approval.
+- Blockers: hardware qualification awaits authorization; nothing else.
