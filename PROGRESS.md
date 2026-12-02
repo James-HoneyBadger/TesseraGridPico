@@ -52,3 +52,38 @@ firmware before moving to integration. Host-only design may proceed independentl
 - Blockers: none. Hardware tests: NOT TESTED (no authorization).
 
 Next: Phase 02, portable engine.
+
+## Phase 02 — portable engine — 2026-12-02
+
+- Branch `feature/phase-02-engine`.
+- Implemented `engine/tessera_engine.{h,c}`: freestanding C11, 80×80
+  bit-packed double buffer (1,600 B), rule bitmasks (Life B3/S23,
+  HighLife B36/S23, Seeds B2/S, arbitrary masks ≤ bit 8), finite/toroidal
+  boundaries, xorshift32 deterministic randomize, saturating generation
+  counter, maintained population, changed-row bitmap, FNV-1a grid hash.
+  No heap, no floats, no recursion, no libc calls; OOB edits rejected.
+- Host tests (native ARM64 GCC 16.2.1, Debug + ASan/UBSan): block, blinker,
+  toad, beacon, glider translation, torus wrap identity over 320 gens,
+  finite-edge glider settling, boundary-mode divergence, population
+  tracking, OOB/NULL rejection, seeded reproducibility (50 gens, equal and
+  differing seeds), density clamps, extinction, HighLife B6 birth,
+  Seeds explosion, B1 ignition mask hygiene, 10,000-generation R-pentomino
+  determinism, changed-row tracking. Result: **10,145 checks, 0 failures**;
+  no sanitizer findings. Release build: same suite passes.
+- Fixed during testing: one wrong test expectation (vertical blinker at a
+  finite edge degenerates to 2 cells; torus keeps 3) — engine was correct.
+- Host benchmark (HOST ONLY, not Pico performance): 54,654–87,934 gens/s
+  depending on soup/boundary (14.7–18.3 µs/gen for 35% soups).
+- Cross-compilation (arm-none-eabi-gcc 15.2.0, -Os, freestanding):
+  Cortex-M0+ 1,668 B text; Cortex-M33 1,508 B text; 0 data/bss. Both well
+  within the 16 KiB arena budget. Compilation only — NOT hardware
+  validation.
+- Desktop comparison: rule representation is the same neighbour-count
+  bitmask scheme as desktop `lifelike.rs::count_mask`; canonical pattern
+  oracles (block/blinker/toad/beacon/glider) match the desktop automata
+  test expectations by construction. Building the Rust desktop on this
+  3.8 GiB VM was skipped; direct state-by-state comparison deferred to
+  Phase 04 RLE interchange tests.
+- Blockers: none.
+
+Next: Phase 03, native application.

@@ -39,6 +39,9 @@ Planned arena allocation:
 
 Reference points (measured, packed `.mapp` size ≈ image + header + relocs):
 `hello` 348 B, `plasma` 648 B, `abi_import_probe` 1,024 B.
+Engine object measured 2026-12-02 (`-Os`, freestanding): **1,668 B** text on
+Cortex-M0+, **1,508 B** on Cortex-M33, zero data/bss in the object (all
+state is the caller's 1,696 B `tg_engine_t`).
 
 ## 3. Graphics surface budget (separate from arena)
 
