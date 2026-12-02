@@ -130,3 +130,44 @@ Next: Phase 03, native application.
 - Blockers: none.
 
 Next: Phase 04, patterns and interoperability.
+
+## Phase 04 — patterns and interoperability — 2026-12-02
+
+- Branch `feature/phase-04-patterns`.
+- New `engine/tessera_rle.{h,c}`: bounded 2-state RLE interchange
+  (documented subset in docs/TESSERAGRID_PICO_RLE.md). Two-pass parse —
+  full validation before any cell write, so malformed input never leaves
+  a partial grid. Freestanding, division-free. Caps: 3,072 B input,
+  80×80 extent, run ≤ 6,400; multi-state `B`–`X` rejected explicitly.
+  Encoder emits the desktop dialect (`x = W, y = H, rule = B…/S…`,
+  70-column wrap, `N$` blank-row runs, empty grid identical to desktop).
+- Host tests `engine/tests/test_rle.c` (ASan/UBSan + Release): canonical
+  desktop vectors (glider with comments, multi-state `.`/`A` subset),
+  headerless input, rule parsing (valid/invalid), Acorn and Gosper-gun
+  round trips (hash-identical both directions), Seeds rule metadata
+  round trip, empty-grid save equality with desktop, 13 malformed cases
+  each leaving the engine hash-untouched, exact 80×80 acceptance and
+  81-cell rejection, bounded save buffer (checkerboard refused without
+  overflow), 4,000-document deterministic fuzz. **90 checks, 0 failures.**
+- Application: 10 flash-resident patterns (block, blinker, toad, beacon,
+  glider, LWSS, R-pentomino, Diehard, Acorn, Gosper gun) stored as RLE
+  strings and placed through the same tested parser; `P` cycles with
+  transient name display; patterns preserve the active rule. Storage:
+  `F` saves `/tessera/saved.rle`, `O` cycles up to 12 `.rle` files;
+  graceful `NO SD`/`NO FILES`/`TOO BIG`/`BAD FILE`/`TOO DENSE` messages;
+  app fully functional without SD.
+- Simulator validation (sandboxed FILES): extended scripted self-test
+  PASS — block save → clear → load round trip on disk (file content
+  verified: `x = 2, y = 2, rule = B2/S\n2o$2o!`), rule metadata
+  restored, Gosper gun placed (pop 36) and fired (pop > 36 at gen ≥ 100,
+  full speed). Missing-SD path NOT TESTABLE in sim (FILES always
+  present); covered by unit-level capability checks and reported NOT
+  TESTED on hardware.
+- Packed `.mapp`: image 7,532 B + bss 5,152 B = 12,684 B (77 % of
+  arena, 3.7 KiB reserve); 90 relocations; file-length check passes.
+  Cortex-M33 object compile proof repeated. Compilation only — NOT
+  hardware validation. Firmware regressions: firmware unchanged;
+  upstream host suite unchanged (1,689 checks passed in Phase 03 run).
+- Blockers: none.
+
+Next: Phase 05, ambient and refinement.

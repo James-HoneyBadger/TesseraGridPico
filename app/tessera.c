@@ -16,8 +16,9 @@
 #include "mapp.h"
 
 /* Single translation unit: the SDK builds exactly one source file, so the
- * portable engine is included directly. */
+ * portable engine and RLE interchange are included directly. */
 #include "../engine/tessera_engine.c"
+#include "../engine/tessera_rle.c"
 
 /* ---- UI geometry ------------------------------------------------------- */
 
@@ -66,6 +67,9 @@ typedef struct {
     int want_exit;
     int status_dirty;
     uint32_t rng;      /* UI-level seed source mix-in */
+    const char *msg;   /* transient status message, NULL when none */
+    uint32_t msg_until;
+    uint8_t io_flag;   /* last storage result: 1 saved, 2 loaded (tests) */
 } ui_t;
 
 static tg_engine_t ENGINE;
@@ -132,34 +136,166 @@ static tg_rule_t rule_by_index(uint32_t idx) {
     }
 }
 
-/* ---- Built-in demo patterns (Phase 04 adds the full library) ------------- */
+/* ---- Built-in flash-resident patterns ------------------------------------ */
+/* Stored as headerless standard RLE and placed through the same bounded
+ * parser used for files, so one code path is tested. Patterns never change
+ * the active rule. */
 
 typedef struct {
-    const char *name;
-    const uint8_t (*pts)[2];
-    uint8_t count;
+    const char *name; /* status-bar label */
+    const char *rle;
 } pattern_t;
 
-static const uint8_t PAT_GLIDER[][2] = {{1, 0}, {2, 1}, {0, 2}, {1, 2}, {2, 2}};
-static const uint8_t PAT_BLINKER[][2] = {{0, 0}, {1, 0}, {2, 0}};
-static const uint8_t PAT_RPENTO[][2] = {{1, 0}, {2, 0}, {0, 1}, {1, 1}, {1, 2}};
-
 static const pattern_t PATTERNS[] = {
-    {"GLIDER", PAT_GLIDER, 5},
-    {"BLINKER", PAT_BLINKER, 3},
-    {"R-PENTOMINO", PAT_RPENTO, 5},
+    {"BLOCK", "2o$2o!"},
+    {"BLINKER", "3o!"},
+    {"TOAD", "b3o$3o!"},
+    {"BEACON", "2o$o$3bo$2b2o!"},
+    {"GLIDER", "bo$2bo$3o!"},
+    {"LWSS", "bo2bo$o$o3bo$4o!"},
+    {"R-PENT", "b2o$2o$bo!"},
+    {"DIEHARD", "6bo$2o$bo3b3o!"},
+    {"ACORN", "bo$3bo$2o2b3o!"},
+    {"GUN",
+     "24bo$22bobo$12b2o6b2o12b2o$11bo3bo4b2o12b2o$2o8bo5bo3b2o$2o8bo3bob2o4"
+     "bobo$10bo5bo7bo$11bo3bo$12b2o!"},
 };
 #define PATTERN_COUNT ((uint32_t)(sizeof PATTERNS / sizeof PATTERNS[0]))
+
+static uint32_t str_len(const char *s) {
+    uint32_t n = 0;
+    while (s[n]) n++;
+    return n;
+}
 
 static void place_pattern(uint32_t idx) {
     while (idx >= PATTERN_COUNT) idx -= PATTERN_COUNT; /* division-free */
     const pattern_t *p = &PATTERNS[idx];
-    tg_clear(&ENGINE);
-    uint32_t ox = TG_GRID_W / 2u - 2u;
-    uint32_t oy = TG_GRID_H / 2u - 2u;
-    for (uint8_t i = 0; i < p->count; i++)
-        tg_cell_set(&ENGINE, ox + p->pts[i][0], oy + p->pts[i][1], 1);
+    tg_rule_t keep = tg_get_rule(&ENGINE);
+    if (tg_rle_load(&ENGINE, p->rle, str_len(p->rle)) == TG_RLE_OK) {
+        tg_set_rule(&ENGINE, keep);
+        UI.status_dirty = 1;
+    }
+}
+
+/* ---- Storage (optional FILES capability; app fully usable without SD) --- */
+
+#define SAVE_DIR "/tessera"
+#define SAVE_PATH "/tessera/saved.rle"
+#define LOAD_MAX 12u
+#define LOAD_NAME_MAX 28u
+
+static char IO_BUF[TG_RLE_MAX_INPUT];
+static char LOAD_NAMES[LOAD_MAX][LOAD_NAME_MAX + 1u];
+static uint32_t load_count;
+static uint32_t load_next;
+
+static void set_msg(const char *m) {
+    UI.msg = m;
+    UI.msg_until = UI.api->timer_millis() + 1500u;
     UI.status_dirty = 1;
+}
+
+static int files_ok(void) {
+    const mapp_api_t *api = UI.api;
+    return (api->capabilities() & MAPP_CAP_FILES) && api->file_open &&
+           api->file_read && api->file_close && api->file_list &&
+           api->file_write && api->file_mkdir;
+}
+
+static void do_save(void) {
+    if (!files_ok()) {
+        set_msg("NO SD");
+        return;
+    }
+    uint32_t len = 0;
+    if (tg_rle_save(&ENGINE, IO_BUF, sizeof IO_BUF, &len) != TG_RLE_OK) {
+        set_msg("TOO DENSE"); /* bounded save buffer; documented limit */
+        return;
+    }
+    UI.api->file_mkdir(SAVE_DIR); /* idempotent; may already exist */
+    if (UI.api->file_write(SAVE_PATH, IO_BUF, len) != 0) {
+        set_msg("SD FAIL");
+        return;
+    }
+    UI.io_flag = 1;
+    set_msg("SAVED");
+}
+
+static int ends_rle(const char *n, uint32_t len) {
+    if (len < 4u) return 0;
+    const char *s = n + len - 4u;
+    char e1 = (char)(s[1] | 0x20), e2 = (char)(s[2] | 0x20), e3 = (char)(s[3] | 0x20);
+    return s[0] == '.' && e1 == 'r' && e2 == 'l' && e3 == 'e';
+}
+
+static void dir_cb(const char *short_name, const char *long_name,
+                   uint32_t size, uint32_t is_dir, void *context) {
+    (void)size;
+    (void)context;
+    if (is_dir || load_count >= LOAD_MAX) return;
+    const char *n = (long_name && long_name[0]) ? long_name : short_name;
+    if (!n) return;
+    uint32_t len = str_len(n);
+    if (len == 0 || len > LOAD_NAME_MAX || !ends_rle(n, len)) return;
+    for (uint32_t i = 0; i <= len; i++) LOAD_NAMES[load_count][i] = n[i];
+    load_count++;
+}
+
+/* Each press loads the next .rle file from /tessera (bounded list). */
+static void do_load(void) {
+    const mapp_api_t *api = UI.api;
+    if (!files_ok()) {
+        set_msg("NO SD");
+        return;
+    }
+    load_count = 0;
+    api->file_list(SAVE_DIR, dir_cb, NULL);
+    if (load_count == 0) {
+        set_msg("NO FILES");
+        return;
+    }
+    if (load_next >= load_count) load_next = 0;
+    char path[sizeof SAVE_DIR + LOAD_NAME_MAX + 2u];
+    uint32_t p = 0;
+    for (const char *s = SAVE_DIR; *s; s++) path[p++] = *s;
+    path[p++] = '/';
+    for (const char *s = LOAD_NAMES[load_next]; *s; s++) path[p++] = *s;
+    path[p] = '\0';
+    load_next++;
+
+    int32_t fh = api->file_open(path, MAPP_FILE_READ);
+    if (fh < 0) {
+        set_msg("SD FAIL");
+        return;
+    }
+    uint32_t total = 0;
+    int32_t r = 0;
+    while (total < sizeof IO_BUF &&
+           (r = api->file_read(fh, IO_BUF + total,
+                               (uint32_t)(sizeof IO_BUF - total))) > 0)
+        total += (uint32_t)r;
+    int too_big = 0;
+    if (r > 0 && total == sizeof IO_BUF) {
+        char extra;
+        if (api->file_read(fh, &extra, 1) > 0) too_big = 1;
+    }
+    api->file_close(fh);
+    if (r < 0) {
+        set_msg("SD FAIL");
+        return;
+    }
+    if (too_big) {
+        set_msg("TOO BIG");
+        return;
+    }
+    if (tg_rle_load(&ENGINE, IO_BUF, total) != TG_RLE_OK) {
+        set_msg("BAD FILE");
+        return;
+    }
+    UI.running = 0;
+    UI.io_flag = 2;
+    set_msg("LOADED");
 }
 
 /* ---- Rendering ------------------------------------------------------------ */
@@ -204,10 +340,12 @@ static void draw_status(void) {
     api->gfx_fill_rect(UI.status_surf, 0, 0, w, STATUS_H, COL_SBG);
     api->gfx_hline(UI.status_surf, 0, 0, w, COL_FRAME);
 
-    /* Compact single line; 30 glyphs fit at 240 px, 20 at 160 px. */
+    /* Compact single line; 30 glyphs fit at 240 px, 20 at 160 px. A
+     * transient message temporarily replaces the rule label. */
     char line[48];
     uint32_t pos = 0;
     const char *rn = rule_short(UI.rule_idx);
+    if (UI.msg) rn = UI.msg;
     while (*rn) line[pos++] = *rn++;
     line[pos++] = ' ';
     line[pos++] = 'G';
@@ -285,6 +423,7 @@ static void show_help(void) {
         "ENTER toggle cell",
         "+/- speed  M rule",
         "B boundary  P pattern",
+        "F save  O load (SD)",
         "H help  ESC/Q exit",
         "",
         "ANY KEY TO RETURN",
@@ -384,10 +523,19 @@ static void handle_key(int32_t key) {
             break;
         case 'p': case 'P': {
             static uint32_t pat = 0;
-            place_pattern(pat++);
+            UI.msg = PATTERNS[pat >= PATTERN_COUNT ? 0 : pat].name;
+            UI.msg_until = UI.api->timer_millis() + 1500u;
+            place_pattern(pat);
+            pat = (pat + 1u >= PATTERN_COUNT) ? 0u : pat + 1u;
             UI.running = 0;
             break;
         }
+        case 'f': case 'F':
+            do_save();
+            break;
+        case 'o': case 'O':
+            do_load();
+            break;
         case 'h': case 'H':
             show_help();
             break;
@@ -416,6 +564,12 @@ enum {
     CK_RULE_SEEDS,
     CK_SPEED_MIN,
     CK_RUNNING,
+    CK_BLOCK,
+    CK_SAVED,
+    CK_CLEARED2,
+    CK_LOADED,
+    CK_GUN,
+    CK_GUN_FIRED,
 };
 
 static const script_ev_t SCRIPT[] = {
@@ -425,7 +579,21 @@ static const script_ev_t SCRIPT[] = {
     {11, 'm', 0}, {12, 'm', 0}, {13, -1, CK_RULE_SEEDS},
     {14, '-', 0}, {15, '-', 0}, {16, -1, CK_SPEED_MIN},
     {17, 'p', 0}, {18, ' ', 0}, {19, -1, CK_RUNNING},
-    {40, 'h', 0}, /* help overlay; dismissed by the sim virtual key */
+    /* Storage round trip: save the block, clear, load it back. */
+    {20, ' ', 0}, /* pause */
+    {21, -1, CK_BLOCK},
+    {22, 'f', 0}, {23, -1, CK_SAVED},
+    {24, 'c', 0}, {25, -1, CK_CLEARED2},
+    {26, 'o', 0}, {27, -1, CK_LOADED},
+    /* Gosper gun placement and firing under Life at full speed. */
+    {28, 'm', 0}, /* Seeds -> Life */
+    {29, 'p', 0}, {30, 'p', 0}, {31, 'p', 0}, {32, 'p', 0}, {33, 'p', 0},
+    {34, 'p', 0}, {35, 'p', 0}, {36, 'p', 0}, {37, 'p', 0}, /* -> GUN */
+    {38, -1, CK_GUN},
+    {39, '+', 0}, {40, '+', 0}, {41, '+', 0}, {42, '+', 0}, {43, '+', 0},
+    {44, ' ', 0},
+    {200, -1, CK_GUN_FIRED},
+    {205, 'h', 0}, /* help overlay; dismissed by the sim virtual key */
 };
 #define SCRIPT_LEN ((uint32_t)(sizeof SCRIPT / sizeof SCRIPT[0]))
 
@@ -446,6 +614,19 @@ static int script_check(uint8_t id) {
         }
         case CK_SPEED_MIN: return UI.speed == 0;
         case CK_RUNNING: return UI.running == 1;
+        case CK_BLOCK: return tg_population(&ENGINE) == 4 && !UI.running;
+        case CK_SAVED: return UI.io_flag == 1;
+        case CK_CLEARED2: return tg_population(&ENGINE) == 0;
+        case CK_LOADED: {
+            tg_rule_t r = tg_get_rule(&ENGINE);
+            /* Block restored with its saved Seeds rule metadata. */
+            return UI.io_flag == 2 && tg_population(&ENGINE) == 4 &&
+                   r.birth == (1u << 2) && r.survival == 0;
+        }
+        case CK_GUN: return tg_population(&ENGINE) == 36 && !UI.running;
+        case CK_GUN_FIRED:
+            return UI.running && tg_population(&ENGINE) > 36 &&
+                   tg_generation(&ENGINE) >= 100;
         default: return 0;
     }
 }
@@ -513,7 +694,8 @@ int32_t mapp_main(const mapp_api_t *api, int32_t argc, char **argv) {
 
     setup_palette();
     tg_init(&ENGINE, TG_RULE_LIFE, TG_BOUNDARY_TORUS);
-    place_pattern(0); /* glider demo */
+    place_pattern(4); /* glider demo */
+    UI.msg = NULL;
     UI.running = 1;
 
     api->display_clear();
@@ -549,6 +731,11 @@ int32_t mapp_main(const mapp_api_t *api, int32_t argc, char **argv) {
         }
 
         redraw_dirty();
+        /* Expire transient status messages. */
+        if (UI.msg && (int32_t)(api->timer_millis() - UI.msg_until) >= 0) {
+            UI.msg = NULL;
+            UI.status_dirty = 1;
+        }
         if (UI.status_dirty) draw_status();
 
         if (api->yield) api->yield();
