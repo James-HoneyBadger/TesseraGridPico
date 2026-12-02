@@ -25,7 +25,7 @@ plus BSS must fit. Stack is the firmware's, not arena-resident.
 
 Planned arena allocation:
 
-| Component | Budget | Phase 04 measured | Notes |
+| Component | Budget | Phase 05 measured | Notes |
 | --- | ---: | ---: | --- |
 | Cell buffers (2 × 80×80 bit-packed) | 1,600 B | 1,600 B | 10 B/row × 80 rows × 2 |
 | Dirty-row bitmap + engine state | ~150 B | in `tg_engine_t` (1,696 B total) | |
@@ -33,9 +33,9 @@ Planned arena allocation:
 | Pattern/RLE I/O buffer | 3,072 B | 3,072 B | `TG_RLE_MAX_INPUT` |
 | Load-name list (12 × 29) | 348 B | 348 B | SD browse |
 | Built-in patterns (rodata) | ≤ 512 B | ~340 B | RLE strings |
-| Code + rodata | ≤ 10 KiB | 7,532 B image | measured each phase |
-| Reserve | ≥ 2 KiB | 3,700 B | must stay ≥ 0 |
-| **Total (image + BSS)** | **≤ 16,384 B** | **12,684 B (77 %)** | loader-enforced |
+| Code + rodata | ≤ 10 KiB | 8,248 B image (Phase 05) | measured each phase |
+| Reserve | ≥ 2 KiB | 2,940 B | must stay ≥ 0 |
+| **Total (image + BSS)** | **≤ 16,384 B** | **13,444 B (82 %)** | loader-enforced |
 
 Reference points (measured, packed `.mapp` size ≈ image + header + relocs):
 `hello` 348 B, `plasma` 648 B, `abi_import_probe` 1,024 B.

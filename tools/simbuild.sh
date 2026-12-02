@@ -22,6 +22,7 @@ RUN=0
 for arg in "$@"; do
     case "$arg" in
         --script) DEFS="$DEFS -DTESSERA_SIM_SCRIPT"; NAME=tessera_selftest ;;
+        --ambient) DEFS="$DEFS -DTESSERA_SIM_SCRIPT -DTESSERA_SIM_AMBIENT"; NAME=tessera_ambient ;;
         --run) RUN=1 ;;
         *) echo "unknown arg: $arg" >&2; exit 2 ;;
     esac

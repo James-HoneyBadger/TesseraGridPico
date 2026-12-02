@@ -70,6 +70,15 @@ typedef struct {
     const char *msg;   /* transient status message, NULL when none */
     uint32_t msg_until;
     uint8_t io_flag;   /* last storage result: 1 saved, 2 loaded (tests) */
+    /* Ambient visualization. Interventions (reseed/injection) happen ONLY
+     * here; laboratory mode never alters the grid by itself. */
+    uint8_t ambient;
+    uint8_t density;        /* reseed density percent, 10..60 */
+    uint16_t stagnant;      /* generations of repeating state */
+    uint16_t extinct;       /* generations with zero population */
+    uint32_t interventions; /* reseeds/injections this ambient session */
+    uint32_t hash_ring[8];  /* recent grid hashes for stagnation detection */
+    uint8_t ring_pos;
 } ui_t;
 
 static tg_engine_t ENGINE;
@@ -311,6 +320,17 @@ static void setup_palette(void) {
     api->gfx_palette(COL_ACCENT, 0x4078A0);
 }
 
+/* Muted ambient variant of the same palette slots. */
+static void setup_palette_ambient(void) {
+    const mapp_api_t *api = UI.api;
+    api->gfx_palette(COL_BG, 0x0A0C10);
+    api->gfx_palette(COL_FRAME, 0x14181E);
+    api->gfx_palette(COL_CELL, 0x5A6A78);
+    api->gfx_palette(COL_CURSOR, 0x0A0C10); /* cursor invisible */
+    api->gfx_palette(COL_SBG, 0x0A0C10);
+    api->gfx_palette(COL_TEXT, 0x0A0C10);   /* no text in ambient */
+}
+
 static void draw_cell(uint32_t x, uint32_t y) {
     const mapp_api_t *api = UI.api;
     int s = UI.cell_px;
@@ -424,6 +444,7 @@ static void show_help(void) {
         "+/- speed  M rule",
         "B boundary  P pattern",
         "F save  O load (SD)",
+        "V ambient mode",
         "H help  ESC/Q exit",
         "",
         "ANY KEY TO RETURN",
@@ -456,6 +477,79 @@ static void show_help(void) {
     present_grid();
 }
 
+/* ---- Ambient visualization -------------------------------------------------- */
+/* Generative mode: reseeds or injects a pattern after extinction or
+ * stagnation. These interventions are counted, reported on exit, and can
+ * never occur in laboratory mode. */
+
+#define AMBIENT_EXTINCT_GRACE 8u    /* empty generations before reseed   */
+#define AMBIENT_STAGNANT_GRACE 180u /* repeating generations before act  */
+
+static void ambient_enter(void) {
+    UI.ambient = 1;
+    UI.running = 1;
+    UI.stagnant = 0;
+    UI.extinct = 0;
+    UI.interventions = 0;
+    UI.ring_pos = 0;
+    for (uint32_t i = 0; i < 8u; i++) UI.hash_ring[i] = 0;
+    UI.cursor_on = 0;
+    setup_palette_ambient();
+    /* Blank the status area and resend both surfaces under the new
+     * palette. */
+    UI.api->gfx_fill_rect(UI.status_surf, 0, 0, UI.grid_px, STATUS_H, COL_SBG);
+    UI.api->gfx_invalidate(UI.status_surf);
+    UI.api->gfx_present(UI.status_surf, UI.sx, UI.sy);
+    draw_grid_full();
+    UI.api->gfx_invalidate(UI.grid_surf);
+    present_grid();
+}
+
+static void ambient_exit(void) {
+    UI.ambient = 0;
+    setup_palette();
+    draw_grid_full();
+    UI.api->gfx_invalidate(UI.grid_surf);
+    present_grid();
+    set_msg(UI.interventions ? "AMBIENT END*" : "AMBIENT END");
+}
+
+static void ambient_intervene(void) {
+    UI.interventions++;
+    /* Mostly reseed; every fourth intervention injects a spaceship
+     * pattern instead for variety. */
+    if ((UI.interventions & 3u) == 0u) {
+        place_pattern(4u + (UI.rng & 1u)); /* glider or LWSS */
+    } else {
+        tg_randomize(&ENGINE, UI.api->timer_millis() ^ (UI.rng += 0x9E37u),
+                     UI.density);
+    }
+    UI.running = 1;
+    UI.stagnant = 0;
+    UI.extinct = 0;
+}
+
+/* Called after every ambient-mode step. */
+static void ambient_watch(void) {
+    uint32_t pop = tg_population(&ENGINE);
+    if (pop == 0) {
+        if (++UI.extinct >= AMBIENT_EXTINCT_GRACE) ambient_intervene();
+        return;
+    }
+    UI.extinct = 0;
+    uint32_t h = tg_hash(&ENGINE);
+    int seen = 0;
+    for (uint32_t i = 0; i < 8u; i++)
+        if (UI.hash_ring[i] == h) seen = 1;
+    UI.hash_ring[UI.ring_pos] = h;
+    UI.ring_pos = (uint8_t)((UI.ring_pos + 1u) & 7u);
+    if (seen) {
+        if (++UI.stagnant >= AMBIENT_STAGNANT_GRACE) ambient_intervene();
+    } else {
+        UI.stagnant = 0;
+    }
+}
+
 /* ---- Input ---------------------------------------------------------------------- */
 
 static void apply_rule_cycle(void) {
@@ -465,6 +559,30 @@ static void apply_rule_cycle(void) {
 }
 
 static void handle_key(int32_t key) {
+    if (UI.ambient) {
+        /* Minimal ambient controls: speed, reseed density, app exit; any
+         * other key returns immediately to the laboratory UI. */
+        switch (key) {
+            case '+': case '=':
+                if (UI.speed + 1 < SPEED_COUNT) UI.speed++;
+                return;
+            case '-': case '_':
+                if (UI.speed > 0) UI.speed--;
+                return;
+            case '[':
+                if (UI.density > 10u) UI.density = (uint8_t)(UI.density - 5u);
+                return;
+            case ']':
+                if (UI.density < 60u) UI.density = (uint8_t)(UI.density + 5u);
+                return;
+            case KEY_ESC: case 0xB1: case 'q': case 'Q':
+                UI.want_exit = 1;
+                return;
+            default:
+                ambient_exit();
+                return;
+        }
+    }
     switch (key) {
         case ' ':
             UI.running = !UI.running;
@@ -536,6 +654,9 @@ static void handle_key(int32_t key) {
         case 'o': case 'O':
             do_load();
             break;
+        case 'v': case 'V':
+            ambient_enter();
+            break;
         case 'h': case 'H':
             show_help();
             break;
@@ -551,7 +672,7 @@ static void handle_key(int32_t key) {
 
 #ifdef TESSERA_SIM_SCRIPT
 typedef struct {
-    uint16_t frame;
+    uint32_t frame;
     int32_t key; /* -1 = checkpoint, see check_id */
     uint8_t check_id;
 } script_ev_t;
@@ -570,8 +691,22 @@ enum {
     CK_LOADED,
     CK_GUN,
     CK_GUN_FIRED,
+    CK_AMBIENT_SEEDED,
+    CK_LAB_RESTORED,
+    CK_AMBIENT_SOAK,
 };
 
+#ifdef TESSERA_SIM_AMBIENT
+/* Unattended ambient soak: clear to force extinction, go ambient at full
+ * speed, and verify repeated autonomous interventions over a long run.
+ * The simulator virtual key ('q') finally exits the app from ambient. */
+static const script_ev_t SCRIPT[] = {
+    {1, 'c', 0},
+    {2, 'v', 0},
+    {3, '+', 0}, {4, '+', 0}, {5, '+', 0},
+    {20000, -1, CK_AMBIENT_SOAK},
+};
+#else
 static const script_ev_t SCRIPT[] = {
     {1, 'c', 0},  {2, -1, CK_CLEARED},
     {3, 'n', 0},  {4, 'n', 0},  {5, 'n', 0},  {6, -1, CK_GEN3},
@@ -593,8 +728,16 @@ static const script_ev_t SCRIPT[] = {
     {39, '+', 0}, {40, '+', 0}, {41, '+', 0}, {42, '+', 0}, {43, '+', 0},
     {44, ' ', 0},
     {200, -1, CK_GUN_FIRED},
-    {205, 'h', 0}, /* help overlay; dismissed by the sim virtual key */
+    /* Ambient: clear to force extinction, enter ambient, verify an
+     * intervention reseeds, then any key restores the laboratory UI. */
+    {201, 'c', 0},
+    {202, 'v', 0},
+    {240, -1, CK_AMBIENT_SEEDED},
+    {241, 'x', 0},
+    {242, -1, CK_LAB_RESTORED},
+    {250, 'h', 0}, /* help overlay; dismissed by the sim virtual key */
 };
+#endif /* TESSERA_SIM_AMBIENT */
 #define SCRIPT_LEN ((uint32_t)(sizeof SCRIPT / sizeof SCRIPT[0]))
 
 static uint32_t script_pos;
@@ -627,6 +770,15 @@ static int script_check(uint8_t id) {
         case CK_GUN_FIRED:
             return UI.running && tg_population(&ENGINE) > 36 &&
                    tg_generation(&ENGINE) >= 100;
+        case CK_AMBIENT_SEEDED:
+            return UI.ambient && UI.interventions >= 1 &&
+                   tg_population(&ENGINE) > 0;
+        case CK_LAB_RESTORED:
+            return !UI.ambient;
+        case CK_AMBIENT_SOAK:
+            /* Interventions reset the generation counter, so only the
+             * autonomous-intervention count and mode are asserted. */
+            return UI.ambient && UI.interventions >= 2;
         default: return 0;
     }
 }
@@ -639,7 +791,9 @@ static int32_t script_next_key(void) {
         if (!script_check(ev->check_id) && !script_fail)
             script_fail = ev->check_id;
     }
-    return -1;
+    /* Script idle or exhausted: fall through to the real (virtual) keyboard
+     * so the simulator timeout can still end the run. */
+    return UI.api->keyboard_try_read();
 }
 #endif /* TESSERA_SIM_SCRIPT */
 
@@ -668,6 +822,7 @@ int32_t mapp_main(const mapp_api_t *api, int32_t argc, char **argv) {
     UI.rule_idx = 0;
     UI.want_exit = 0;
     UI.rng = 1u;
+    UI.density = 25u;
 
     /* Adaptive display mode: 3 px cells when memory permits, else 2 px. */
     UI.cell_px = 3;
@@ -727,6 +882,7 @@ int32_t mapp_main(const mapp_api_t *api, int32_t argc, char **argv) {
                 tg_step(&ENGINE);
                 UI.last_step_ms = now;
                 UI.status_dirty = 1;
+                if (UI.ambient) ambient_watch();
             }
         }
 
@@ -736,7 +892,9 @@ int32_t mapp_main(const mapp_api_t *api, int32_t argc, char **argv) {
             UI.msg = NULL;
             UI.status_dirty = 1;
         }
-        if (UI.status_dirty) draw_status();
+        /* Ambient mode runs without a status bar; nothing is presented for
+         * it until laboratory mode returns. */
+        if (UI.status_dirty && !UI.ambient) draw_status();
 
         if (api->yield) api->yield();
         /* Idle politely when paused or throttled. */
@@ -751,6 +909,12 @@ int32_t mapp_main(const mapp_api_t *api, int32_t argc, char **argv) {
     api->display_clear();
 
 #ifdef TESSERA_SIM_SCRIPT
+    if (script_pos < SCRIPT_LEN && !script_fail) {
+        /* The run ended before every scripted event was consumed: that is
+         * a failure, not a silent pass. */
+        api->display_print("SELFTEST INCOMPLETE\n");
+        return -100;
+    }
     if (script_fail) {
         api->display_print("SELFTEST FAIL\n");
         return -(int32_t)script_fail;

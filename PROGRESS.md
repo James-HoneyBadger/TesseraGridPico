@@ -171,3 +171,42 @@ Next: Phase 04, patterns and interoperability.
 - Blockers: none.
 
 Next: Phase 05, ambient and refinement.
+
+## Phase 05 — ambient and refinement — 2026-12-02
+
+- Branch `feature/phase-05-ambient`.
+- Ambient mode (`V`): minimal UI (status bar blanked), muted palette,
+  adjustable speed (`+`/`-`) and reseed density (`[`/`]`, 10–60 %),
+  autonomous interventions after extinction (8 empty generations) or
+  stagnation (hash seen in an 8-entry ring for 180 generations):
+  reseed soup, every fourth intervention injects a glider/LWSS instead.
+  Interventions are counted, reported on exit (`AMBIENT END*`), and are
+  structurally impossible in laboratory mode (gated on the ambient
+  flag). Any non-control key returns to the lab immediately; Esc/Q exit
+  the app. Explicitly not a system screensaver (documented).
+- Defect found by the ambient soak and fixed: the script harness could
+  neither exit after script exhaustion (virtual key never polled —
+  process hang) nor fail on unevaluated checkpoints (false-pass risk).
+  Now falls through to the real keyboard and returns -100
+  "SELFTEST INCOMPLETE" when events remain unconsumed.
+- Validation (HOST simulator, real gfx core): interaction self-test PASS
+  (now 14 checkpoints incl. ambient reseed and lab restore);
+  4-minute unattended ambient soak PASS — ≥ 2 autonomous interventions,
+  8.28 s CPU / 240 s (~3.5 %), peak RSS 1,868 KiB, clean exit. Engine +
+  RLE host suites re-run: 10,145 + 90 checks, 0 failures (ASan/UBSan).
+- Performance assessment delivered
+  (docs/TESSERAGRID_PICO_PERFORMANCE.md) with HOST/TARGET labelling;
+  paused/unchanged frames verified to present nothing; all TARGET
+  numbers marked NOT TESTED or analytical.
+- Docs: user guide + quick start
+  (docs/TESSERAGRID_PICO_USER_GUIDE.md), README status updated from
+  "planning" to simulator-validated with honest hardware status.
+- Packed `.mapp`: image 8,248 B + bss 5,196 B = 13,444 B (82 % arena,
+  2,940 B reserve ≥ 2 KiB gate). Cortex-M33 compile proof repeated.
+  Compilation only — NOT hardware validation.
+- Review pass: no heap use, no recursion, bounded buffers throughout;
+  GPLv3 headers on first-party sources; MIT attribution for desktop
+  concepts retained; no temporary artifacts tracked (build/ ignored).
+- Blockers: none.
+
+Next: Phase 06, release qualification.
