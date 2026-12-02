@@ -15,7 +15,7 @@ controls are design requirements. Wi-Fi is not required.
 
 ## Development
 
-Slackware AMD64 is the initial development host. Start with the
+Fedora 44 ARM64 is the current development host (Slackware AMD64 remains an alternate host). Start with the
 [implementation kickoff](docs/ai-prompts/00-KICKOFF.md) and
 [phased prompts](docs/ai-prompts/README.md). See [progress](PROGRESS.md).
 A separately installable MAPP is preferred if the SDK permits it; the
