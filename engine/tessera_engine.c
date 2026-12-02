@@ -66,8 +66,14 @@ int tg_set_rule(tg_engine_t *e, tg_rule_t rule) {
 }
 
 tg_rule_t tg_get_rule(const tg_engine_t *e) {
-    tg_rule_t none = {0, 0};
-    return e ? e->rule : none;
+    /* Field-wise copy: keeps freestanding -nostdlib builds free of the
+     * compiler-emitted memcpy a conditional struct return can produce. */
+    tg_rule_t r = {0, 0};
+    if (e) {
+        r.birth = e->rule.birth;
+        r.survival = e->rule.survival;
+    }
+    return r;
 }
 
 int tg_set_boundary(tg_engine_t *e, tg_boundary_t boundary) {
@@ -130,12 +136,15 @@ void tg_randomize(tg_engine_t *e, uint32_t seed, uint32_t density_pct) {
     e->rng = seed ? seed : 0x9E3779B9u;
     tg_bytes_zero(&e->cells[0][0][0], sizeof e->cells);
     uint32_t pop = 0;
+    /* Freestanding Cortex-M0+ has no divide and -nostdlib has no libgcc, so
+     * use a division-free threshold compare instead of `% 100`:
+     * 42949672 == floor(2^32 / 100); 100 * 42949672 < 2^32, no overflow. */
+    uint32_t threshold = density_pct * 42949672u;
+    int fill_all = density_pct >= 100u;
     for (uint32_t y = 0; y < TG_GRID_H; y++) {
         uint8_t *row = e->cells[e->active][y];
         for (uint32_t x = 0; x < TG_GRID_W; x++) {
-            /* Deterministic percent threshold; xorshift32 modulo bias is
-             * negligible for a visual fill and reproducibility is exact. */
-            if ((tg_rand(&e->rng) % 100u) < density_pct) tg_bit_set(row, x, 1);
+            if (fill_all || tg_rand(&e->rng) < threshold) tg_bit_set(row, x, 1);
         }
         pop += tg_row_pop(row);
     }

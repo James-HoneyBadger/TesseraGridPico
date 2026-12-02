@@ -87,3 +87,46 @@ Next: Phase 02, portable engine.
 - Blockers: none.
 
 Next: Phase 03, native application.
+
+## Phase 03 — native application — 2026-12-02
+
+- Branch `feature/phase-03-application`.
+- Implemented `app/tessera.c`: standalone MAPP (single translation unit
+  including the engine), runtime capability checks
+  (DISPLAY|KEYS|TIMER|GFX required, YIELD used when present), adaptive
+  240×240 (3 px) → 160×160 (2 px) grid surface plus status bar,
+  dirty-row rendering with dirty-rect `gfx_present`, non-blocking input,
+  restrained dark palette, help overlay (large/small variants).
+  Keys: Space, N, R, C, WASD (+ STM32 raw arrow codes 0xB4–0xB7 if
+  forwarded), Enter, +/-, M, B, P, H, Esc/Q. Note: `kbd_getc` filters
+  keycodes > 0x7E, so WASD is the guaranteed movement path on hardware.
+- Freestanding defects found and fixed (link-time evidence):
+  `__aeabi_uidivmod` (removed all runtime division: threshold-compare
+  randomize, power-of-ten decimal rendering, explicit wraps),
+  compiler-emitted `memcpy` in a struct return (field-wise copy), and
+  `__gnu_thumb1_case_shi` jump tables (`APP_CFLAGS=-fno-jump-tables`).
+  Engine host suite re-run after changes: 10,145 checks, 0 failures
+  (ASan/UBSan and Release).
+- Packed `build/mapp/tessera.mapp` via unmodified SDK: format v2, ABI v3,
+  Thumb, name "TesseraGrid", image 4,368 B + bss 1,712 B = 6,080 B
+  = 37 % of the 16 KiB arena; 49 relocations; file-length check passes.
+  Second-architecture compile proof: Cortex-M33 object 4,133 B text.
+  Compilation only — NOT hardware validation.
+- Simulator validation (unmodified tools/sim runtime + real core/gfx.c):
+  - demo run exits 0, 240×240 screenshot shows evolved glider;
+  - scripted interaction self-test (TESSERA_SIM_SCRIPT) PASS: clear,
+    3×step (gen==3), cursor move + Enter toggle (pop==1 at 41,41),
+    rule cycle to Seeds (masks verified), speed to minimum, pattern
+    placement, run resume, help overlay show/dismiss, clean exit;
+  - 10 consecutive entry/exit cycles, all exit 0;
+  - 60 s extended run: clean exit, 45 ms user CPU (idle pacing works).
+  - Simulator keyboard limitation (single virtual key) documented; the
+    scripted self-test substitutes for interactive emulator input.
+- Upstream regression: firmware is unmodified; PicoOS host suite in the
+  isolated clone passes (1,689 checks, 0 failures). SYSINFO/filesystem
+  regression on hardware: NOT TESTED (no authorization).
+- Screenshots archived under docs/assets/ with provenance (execution
+  only, no mockups).
+- Blockers: none.
+
+Next: Phase 04, patterns and interoperability.

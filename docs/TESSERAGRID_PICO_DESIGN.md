@@ -55,7 +55,15 @@ Trade-offs accepted:
   required** — the application is fully offline; Pico 2 W needs no Wi-Fi.
 - Relocation: image linked at zero via `tools/sdk/app.ld`; packer emits
   `R_ARM_ABS32` relocations only; packed with `tools/sdk/mapp_pack.py`
-  (format v2, 128-byte header).
+  (format v2, 128-byte header). The packer does not expose
+  `required_capabilities`, so headers declare none and the application
+  enforces its requirements at run time (verified: `mapp_pack.py --help`).
+- **No libgcc**: `-nostdlib` builds link no runtime helpers, so application
+  and engine code must avoid integer division/modulo
+  (`__aeabi_uidivmod`), 64-bit multiplication, compiler-emitted
+  `memcpy`, and Thumb-1 switch jump tables (`__gnu_thumb1_case_*`,
+  suppressed with `-fno-jump-tables` via `APP_CFLAGS`). Verified by link
+  failures and fixes in Phase 03.
 - Pointers must not outlive calls; surfaces/file handles are reclaimed on
   return.
 
